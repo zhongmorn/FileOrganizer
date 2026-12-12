@@ -14,6 +14,7 @@ describe('file time operations', () => {
     }
   });
 
+  // Windows CI starts a real PowerShell process for each of the two files.
   it('updates file modified times and records previous times', async () => {
     tempDirectory = await mkdtemp(path.join(tmpdir(), 'album-file-time-'));
     const firstPath = path.join(tempDirectory, 'first.txt');
@@ -39,5 +40,5 @@ describe('file time operations', () => {
     expect(result.results[0].previous.modifiedAtMs).toEqual(expect.any(Number));
     expect(Math.round(firstStat.mtimeMs / 1000)).toBe(Math.round(startMs / 1000));
     expect(Math.round(secondStat.mtimeMs / 1000)).toBe(Math.round((startMs + 2000) / 1000));
-  });
+  }, 30000);
 });
