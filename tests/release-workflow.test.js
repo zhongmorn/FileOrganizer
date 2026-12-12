@@ -13,9 +13,7 @@ describe('release automation', () => {
   it('has a clean desktop release build script for CI', () => {
     const sourcePackage = readJson(resolve(projectRoot, 'package.json'));
 
-    expect(sourcePackage.scripts['release:desktop']).toBe(
-      'pnpm run build && pnpm exec electron-builder --win dir --x64 --publish never && node scripts/sync-desktop-dist.mjs'
-    );
+    expect(sourcePackage.scripts['release:desktop']).toBe('pnpm run build:desktop');
   });
 
   it('creates or updates a GitHub release with the Windows executable when pushing to main', () => {
@@ -31,6 +29,14 @@ describe('release automation', () => {
     expect(workflow).toContain('pnpm install --frozen-lockfile');
     expect(workflow).toContain('pnpm test');
     expect(workflow).toContain('pnpm run release:desktop');
+    expect(workflow).toContain('node scripts/verify-desktop-release.mjs');
+    expect(workflow.indexOf('node scripts/verify-desktop-release.mjs')).toBeLessThan(
+      workflow.indexOf('name: Create or update GitHub release')
+    );
+    expect(workflow).toContain('cancel-in-progress: false');
+    expect(workflow).toContain('$tag -ne $expectedTag');
+    expect(workflow).toContain('$tagCommit -ne $headCommit');
+    expect(workflow).toContain('CHANGELOG_EN.md');
     expect(workflow).toContain('releaseVersion');
     expect(workflow).toContain('ASSET_NAME');
     expect(workflow).toContain('$releaseLabel = "V$($tag.Substring(1))"');
@@ -43,10 +49,12 @@ describe('release automation', () => {
     expect(workflow).toContain('https://api.github.com/repos/$env:GITHUB_REPOSITORY');
     expect(workflow).toContain('releases/tags/$env:RELEASE_TAG');
     expect(workflow).toContain('Invoke-RestMethod -Method Delete');
-    expect(workflow).toContain('releases/assets/$($releaseAsset.id)');
-    expect(workflow).toContain("EndsWith('.zip')");
-    expect(workflow).toContain('generate_release_notes = $true');
-    expect(workflow).toContain('[System.Uri]::EscapeDataString($env:ASSET_NAME)');
+    expect(workflow).toContain('releases/assets/$($existingAsset.id)');
+    expect(workflow).toContain('$_.name -eq $env:ASSET_NAME');
+    expect(workflow).toContain('Uploaded release asset checksum');
+    expect(workflow).toContain('draft = $true');
+    expect(workflow).toContain("make_latest = 'true'");
+    expect(workflow).toContain('[System.Uri]::EscapeDataString($uploadName)');
     expect(workflow).toContain('https://uploads.github.com/repos/$env:GITHUB_REPOSITORY/releases/$($release.id)/assets?name=$encodedName');
     expect(workflow).toContain('-ContentType "application/octet-stream"');
     expect(workflow).toContain('-InFile $assetPath');

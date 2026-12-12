@@ -124,7 +124,15 @@ IMG_0001.jpg -> 260702_IMG_0001\IMG_0001.jpg
 
 ## 下载和运行
 
-Windows 用户请从 GitHub Release 下载 `FileOrganizer-V26.07.02-win-x64.zip`，解压整个文件夹后运行里面的 `文件整理-v26.07.02.exe`。
+1. 下载 `FileOrganizer-V26.12.12-win-x64.zip`。[GitHub 最新版本](https://github.com/zhongmorn/FileOrganizer/releases/latest)
+2. 将 ZIP 的全部内容解压到一个新文件夹，保留里面的文件和子文件夹。
+3. 打开解压后的 `文件整理-v26.12.12` 文件夹，运行 `文件整理-v26.12.12.exe`。
+
+升级时，先关闭旧版，再改用新解压的整套文件。Windows 发布包自带运行所需的组件，无需安装 Node.js 或 npm。
+
+### 旧版启动时报错
+
+如果 V26.07.02 启动时提示 `ERR_MODULE_NOT_FOUND` 或找不到 `exifr`，请按上面的步骤下载并解压新版。V26.12.12 已修复这个问题，并把读取照片时间的 `exifr` 和处理 Excel 表格的 `xlsx` 一起打进发布包。[问题 #1](https://github.com/zhongmorn/FileOrganizer/issues/1)
 
 如果从源码运行：
 
@@ -133,7 +141,7 @@ pnpm install
 pnpm run dev
 ```
 
-如果要重新打包桌面软件：
+在 Windows 上运行下面的命令可以重新打包桌面软件。`pnpm run release:desktop` 使用同一套步骤。构建会在 `dist` 中生成可运行的桌面软件和 ZIP。
 
 ```bash
 pnpm run build:desktop

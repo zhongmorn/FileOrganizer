@@ -124,7 +124,15 @@ See [CHANGELOG_EN.md](CHANGELOG_EN.md).
 
 ## Download And Run
 
-Windows users should download `FileOrganizer-V26.07.02-win-x64.zip` from GitHub Releases, extract the full folder, then run `文件整理-v26.07.02.exe` inside it.
+1. Download `FileOrganizer-V26.12.12-win-x64.zip`. [Latest release on GitHub](https://github.com/zhongmorn/FileOrganizer/releases/latest)
+2. Extract the entire ZIP to a new location, keeping all files and subfolders together.
+3. Open the extracted `文件整理-v26.12.12` folder and run `文件整理-v26.12.12.exe`.
+
+To upgrade, close the old app and use the newly extracted folder in its place. The Windows package includes everything it needs to run, so you can use it without installing Node.js or npm.
+
+### Startup error in the older release
+
+If V26.07.02 reports `ERR_MODULE_NOT_FOUND` or says it cannot find `exifr`, download and extract the new release using the steps above. V26.12.12 fixes the crash and includes `exifr` for photo timestamps and `xlsx` for Excel workbooks. [Issue #1](https://github.com/zhongmorn/FileOrganizer/issues/1)
 
 To run from source:
 
@@ -133,7 +141,7 @@ pnpm install
 pnpm run dev
 ```
 
-To build the desktop app:
+Run the command below on Windows to build the desktop app. `pnpm run release:desktop` uses the same steps. The build puts the runnable app and the ZIP in `dist`.
 
 ```bash
 pnpm run build:desktop

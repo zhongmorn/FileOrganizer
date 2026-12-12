@@ -4,6 +4,17 @@
 
 This file documents notable changes to File Organizer.
 
+## [26.12.12] - 2026-12-12
+
+### Fixed
+
+- Fixed a Windows startup crash caused by a missing `exifr` package. The release now includes `exifr` for photo timestamps, `xlsx` for Excel workbooks, and their runtime dependencies. [Issue #1](https://github.com/zhongmorn/FileOrganizer/issues/1)
+
+### Changed
+
+- Local desktop builds and automated releases now use the same build steps. The build checks that both libraries load from the packaged app before creating the ZIP.
+- Verified `FileOrganizer-V26.12.12-win-x64.zip` after extracting it outside the project folder. `文件整理-v26.12.12.exe` opened the main window, and the photo library and Excel import and export worked from the extracted copy.
+
 ## [26.07.02] - 2026-07-02
 
 ### Added
