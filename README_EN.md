@@ -105,6 +105,15 @@ When you choose **Rename and Move**, File Organizer first generates the new file
 
 `New Extension` can be written as `jpg`, `.jpg`, `png`, or `.pdf`. If the field is empty, File Organizer keeps the original extension.
 
+## Undo File Operations
+
+1. Click **Undo (撤销)** in the top toolbar or press **Ctrl+Z** outside a text field to preview the most recent batch you can undo. After reopening the app, you can also go to **Organize (整理) → Operation History (操作历史)** and click **Undo This Batch (撤销这次)** on an entry.
+2. Check the **current path → original path** preview, then click **Confirm Undo (确认撤销)**. The file list refreshes after a successful undo.
+
+File Organizer keeps the latest 60 history entries. Undo applies only to batch renames, moves, combined rename-and-move actions, and renames from Excel. When two batches touch the same path, undo the newer batch first.
+
+If a file is missing or another file occupies its original path, the app stops the whole undo and preserves existing files. You can retry after restoring the missing file or clearing the conflict.
+
 ## Edit File Times
 
 On the right, set **File Start Time** and **Interval**. File Organizer then updates creation, modified, and access times in the current file order.
@@ -124,15 +133,15 @@ See [CHANGELOG_EN.md](CHANGELOG_EN.md).
 
 ## Download And Run
 
-1. Download `FileOrganizer-V26.12.12-win-x64.zip`. [Latest release on GitHub](https://github.com/zhongmorn/FileOrganizer/releases/latest)
+1. Download `FileOrganizer-V26.12.13-win-x64.zip`. [Latest release on GitHub](https://github.com/zhongmorn/FileOrganizer/releases/latest)
 2. Extract the entire ZIP to a new location, keeping all files and subfolders together.
-3. Open the extracted `文件整理-v26.12.12` folder and run `文件整理-v26.12.12.exe`.
+3. Open the extracted `文件整理-v26.12.13` folder and run `文件整理-v26.12.13.exe`.
 
 To upgrade, close the old app and use the newly extracted folder in its place. The Windows package includes everything it needs to run, so you can use it without installing Node.js or npm.
 
 ### Startup error in the older release
 
-If V26.07.02 reports `ERR_MODULE_NOT_FOUND` or says it cannot find `exifr`, download and extract the new release using the steps above. V26.12.12 fixes the crash and includes `exifr` for photo timestamps and `xlsx` for Excel workbooks. [Issue #1](https://github.com/zhongmorn/FileOrganizer/issues/1)
+If V26.07.02 reports `ERR_MODULE_NOT_FOUND` or says it cannot find `exifr`, download and extract the new release using the steps above. The crash was fixed in V26.12.12. Windows releases include `exifr` for photo timestamps and `xlsx` for Excel workbooks. [Issue #1](https://github.com/zhongmorn/FileOrganizer/issues/1)
 
 To run from source:
 

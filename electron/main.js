@@ -4,10 +4,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import exifr from 'exifr';
 import { readRenameWorkbook, writeRenameWorkbook } from './excel-workbook.js';
-import { applyFileTimes } from './file-time.js';
+import { createFileActions } from './file-actions.js';
 import { findDuplicateFiles } from './duplicate-files.js';
-import { appendOperationHistory, readOperationHistory } from './operation-history.js';
-import { executeOperations, undoOperations, validateOperationConflicts } from '../src/shared/file-operations.js';
+import { validateOperationConflicts } from '../src/shared/file-operations.js';
 import { classifyFile } from '../src/shared/media-types.js';
 import { parseQuickTimeCreationTime } from '../src/shared/quicktime-time.js';
 
@@ -19,6 +18,7 @@ let mainWindow;
 app.setAppUserModelId('local.file-organizer');
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const fileActions = createFileActions(path.join(app.getPath('userData'), 'operation-history.json'));
 
 function createWindow() {
   const window = new BrowserWindow({
@@ -39,6 +39,15 @@ function createWindow() {
   });
 
   mainWindow = window;
+  window.on('close', (event) => {
+    if (!fileActions.isBusy) return;
+    event.preventDefault();
+    void dialog.showMessageBox(window, {
+      type: 'info',
+      message: '正在处理文件，请等这批操作完成后再关闭窗口。',
+      buttons: ['知道了']
+    });
+  });
   mainWindow.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = null;
@@ -123,25 +132,21 @@ ipcMain.handle('album:find-duplicates', async (_event, items) => {
   });
 });
 
-ipcMain.handle('album:get-history', async () => readOperationHistory(getHistoryFilePath()));
+function progressOptions(event) {
+  return {
+    onProgress(progress) {
+      if (!event.sender.isDestroyed()) event.sender.send('album:operation-progress', progress);
+    }
+  };
+}
+
+ipcMain.handle('album:get-history', () => fileActions.getHistory());
 
 ipcMain.handle('album:execute-operations', async (_event, operations, metadata = {}) => {
   if (!Array.isArray(operations)) {
     throw new Error('操作列表无效');
   }
-  const result = await executeOperations(operations, {
-    onProgress: (progress) => _event.sender.send('album:operation-progress', progress)
-  });
-  await recordHistory({
-    type: 'operation',
-    label: metadata?.label || '文件操作',
-    count: result.count,
-    results: result.results,
-    metadata: {
-      mode: metadata?.mode || 'operation'
-    }
-  });
-  return result;
+  return fileActions.execute(operations, metadata, progressOptions(_event));
 });
 
 ipcMain.handle('album:validate-operations', async (_event, operations) => {
@@ -151,24 +156,9 @@ ipcMain.handle('album:validate-operations', async (_event, operations) => {
   return validateOperationConflicts(operations);
 });
 
-ipcMain.handle('album:undo-operations', async (_event, results, metadata = {}) => {
-  if (!Array.isArray(results)) {
-    throw new Error('撤销列表无效');
-  }
-  const result = await undoOperations(results, {
-    onProgress: (progress) => _event.sender.send('album:operation-progress', progress)
-  });
-  await recordHistory({
-    type: 'undo',
-    label: '撤销操作',
-    count: result.count,
-    results: result.results,
-    metadata: {
-      sourceHistoryId: metadata?.historyId
-    }
-  });
-  return result;
-});
+ipcMain.handle('album:undo-operations', (event, historyId) =>
+  fileActions.undo(historyId, progressOptions(event))
+);
 
 ipcMain.handle('album:export-excel', async (_event, items) => {
   if (!Array.isArray(items)) {
@@ -208,16 +198,7 @@ ipcMain.handle('album:set-file-times', async (_event, operations) => {
   if (!Array.isArray(operations)) {
     throw new Error('时间修改列表无效');
   }
-  const result = await applyFileTimes(operations, {
-    onProgress: (progress) => _event.sender.send('album:operation-progress', progress)
-  });
-  await recordHistory({
-    type: 'time',
-    label: '一键改时间',
-    count: result.count,
-    results: result.results
-  });
-  return result;
+  return fileActions.setTimes(operations, progressOptions(_event));
 });
 
 ipcMain.handle('album:open-path', async (_event, filePath) => {
@@ -347,16 +328,4 @@ async function readVideoDate(filePath, fileSize) {
 
 function firstValidDate(values) {
   return values.find((value) => value instanceof Date && !Number.isNaN(value.getTime())) ?? null;
-}
-
-function getHistoryFilePath() {
-  return path.join(app.getPath('userData'), 'operation-history.json');
-}
-
-async function recordHistory(entry) {
-  try {
-    await appendOperationHistory(getHistoryFilePath(), entry);
-  } catch (error) {
-    console.warn('Failed to write operation history', error);
-  }
 }

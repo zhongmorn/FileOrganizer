@@ -4,6 +4,12 @@
 
 This file documents notable changes to File Organizer.
 
+## [26.12.13] - 2026-12-13
+
+- Use **Undo** in the top toolbar or press **Ctrl+Z** outside text fields to reverse the most recent eligible rename, move, rename-and-move, or Excel rename batch. Review the current and original paths before confirming. The file list refreshes when undo succeeds.
+- The latest 60 history entries remain available after restarting File Organizer. You can undo a batch from **Operation History**. Batches that touch the same path are undone newest first.
+- Undo checks for missing files and occupied original paths before making changes. If a check fails, the whole batch stops and existing files are preserved. You can resolve the problem and retry.
+
 ## [26.12.12] - 2026-12-12
 
 ### Fixed

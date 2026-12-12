@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
@@ -65,6 +66,136 @@ describe('file operation execution helpers', () => {
       expect(result).toMatchObject({ ok: true, count: 1 });
       expect(progress).toEqual([{ phase: 'undo', current: 1, total: 1, from: renamed, to: original }]);
       expect(await readFile(original, 'utf8')).toBe('content');
+    });
+  });
+
+  it.each(['swap', 'chain'])('restores original contents through a %s', async (kind) => {
+    await withTempDir(async (dir) => {
+      const a = join(dir, 'a.txt');
+      const b = join(dir, 'b.txt');
+      const target = kind === 'swap' ? a : join(dir, 'c.txt');
+      await writeFile(a, 'A');
+      await writeFile(b, 'B');
+      const executed = await executeOperations([
+        { changed: true, from: a, to: b },
+        { changed: true, from: b, to: target }
+      ]);
+      expect(await readFile(b, 'utf8')).toBe('A');
+      expect(await readFile(target, 'utf8')).toBe('B');
+
+      const progress = [];
+      const undone = await undoOperations(executed.results, { onProgress: ({ from }) => progress.push(from) });
+      expect(undone).toMatchObject({ ok: true, count: 2 });
+      expect(progress).toEqual([target, b]);
+      expect(await readFile(a, 'utf8')).toBe('A');
+      expect(await readFile(b, 'utf8')).toBe('B');
+      expect((await readdir(dir)).sort()).toEqual(['a.txt', 'b.txt']);
+    });
+  });
+
+  it.each(['missing', 'occupied', 'replaced'])('preflights the entire undo when a path is %s', async (kind) => {
+    await withTempDir(async (dir) => {
+      const a = join(dir, 'a.txt');
+      const b = join(dir, 'b.txt');
+      const renamedA = join(dir, 'renamed-a.txt');
+      const renamedB = join(dir, 'renamed-b.txt');
+      await writeFile(a, 'A');
+      await writeFile(b, 'B');
+      const executed = await executeOperations([
+        { changed: true, from: a, to: renamedA },
+        { changed: true, from: b, to: renamedB }
+      ]);
+      if (kind === 'missing') {
+        await rm(renamedA);
+      } else if (kind === 'occupied') {
+        await writeFile(a, 'unrelated');
+      } else {
+        await rename(renamedA, join(dir, 'original-a.txt'));
+        await writeFile(renamedA, 'unrelated');
+      }
+
+      const matchingError = { missing: /找不到/, occupied: /原路径已有文件/, replaced: /文件已被替换/ }[kind];
+      await expect(undoOperations(executed.results)).rejects.toThrow(matchingError);
+      await expect(readFile(b, 'utf8')).rejects.toHaveProperty('code', 'ENOENT');
+      expect(await readFile(renamedB, 'utf8')).toBe('B');
+      if (kind !== 'missing') {
+        expect(await readFile(kind === 'occupied' ? a : renamedA, 'utf8')).toBe('unrelated');
+      }
+    });
+  });
+
+  it('keeps in-place edits when undoing consecutive batches', async () => {
+    await withTempDir(async (dir) => {
+      const a = join(dir, 'a.txt');
+      const b = join(dir, 'b.txt');
+      const c = join(dir, 'c.txt');
+      await writeFile(a, 'initial');
+      const first = await executeOperations([{ changed: true, from: a, to: b }]);
+      const second = await executeOperations([{ changed: true, from: b, to: c }]);
+      expect(first.results[0].fileId).toMatch(/^\d+:\d+$/);
+      expect(second.results[0].fileId).toBe(first.results[0].fileId);
+      await writeFile(c, 'edited');
+
+      await undoOperations(second.results);
+      await undoOperations(first.results);
+      expect(await readFile(a, 'utf8')).toBe('edited');
+    });
+  });
+
+  it('rolls back a completed undo step without overwriting a late target', async () => {
+    await withTempDir(async (dir) => {
+      const a = join(dir, 'a.txt');
+      const b = join(dir, 'b.txt');
+      const c = join(dir, 'c.txt');
+      await writeFile(a, 'A');
+      await writeFile(b, 'B');
+      const executed = await executeOperations([
+        { changed: true, from: a, to: b },
+        { changed: true, from: b, to: c }
+      ]);
+
+      await expect(undoOperations(executed.results, {
+        onProgress: () => writeFileSync(a, 'unrelated', { flag: 'wx' })
+      })).rejects.toHaveProperty('code', 'EEXIST');
+
+      expect(await readFile(a, 'utf8')).toBe('unrelated');
+      expect(await readFile(b, 'utf8')).toBe('A');
+      expect(await readFile(c, 'utf8')).toBe('B');
+      expect((await readdir(dir)).sort()).toEqual(['a.txt', 'b.txt', 'c.txt']);
+      await rm(a);
+      await expect(undoOperations(executed.results)).resolves.toMatchObject({ ok: true, count: 2 });
+    });
+  });
+
+  it('preserves a staged file for recovery when its original path is taken during rollback', async () => {
+    await withTempDir(async (dir) => {
+      const a = join(dir, 'a.txt');
+      const b = join(dir, 'b.txt');
+      const renamedA = join(dir, 'renamed-a.txt');
+      const renamedB = join(dir, 'renamed-b.txt');
+      await writeFile(a, 'A');
+      await writeFile(b, 'B');
+      const executed = await executeOperations([
+        { changed: true, from: a, to: renamedA },
+        { changed: true, from: b, to: renamedB }
+      ]);
+
+      const failure = undoOperations(executed.results, {
+        onProgress: () => {
+          writeFileSync(renamedB, 'unrelated source', { flag: 'wx' });
+          writeFileSync(a, 'unrelated target', { flag: 'wx' });
+        }
+      });
+      await expect(failure).rejects.toThrow(/未能自动恢复/);
+      const leftovers = (await readdir(dir)).filter((entry) => entry.startsWith('.file-organizer-'));
+      expect(leftovers).toHaveLength(1);
+      const recoveryDir = join(dir, leftovers[0]);
+      const staged = await readdir(recoveryDir);
+      expect(staged).toHaveLength(1);
+      expect(await readFile(join(recoveryDir, staged[0]), 'utf8')).toBe('B');
+      expect(await readFile(renamedA, 'utf8')).toBe('A');
+      expect(await readFile(renamedB, 'utf8')).toBe('unrelated source');
+      expect(await readFile(a, 'utf8')).toBe('unrelated target');
     });
   });
 });

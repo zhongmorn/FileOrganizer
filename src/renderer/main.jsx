@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   AlertTriangle,
@@ -27,6 +27,7 @@ import {
 import { formatDateLabel, formatTimeLabel, getDisplayDate, groupMediaByDay } from '../shared/media-time.js';
 import { DEFAULT_FOLDER_TEMPLATE, DEFAULT_NAME_TEMPLATE } from '../shared/default-templates.js';
 import { getOperationCopy } from '../shared/operation-copy.js';
+import { getUndoableEntries, getUndoneOperationIds } from '../shared/operation-history.js';
 import { buildSpreadsheetRenamePlan } from '../shared/excel-rename.js';
 import { buildFileTimePlan } from '../shared/file-time-plan.js';
 import { buildMovePlan, buildRenamePlan, mergeRenameAndMovePlans } from '../shared/rename-plan.js';
@@ -64,6 +65,7 @@ function App() {
   const [destination, setDestination] = useState('');
   const [recursive, setRecursive] = useState(true);
   const [media, setMedia] = useState([]);
+  const [scannedFolder, setScannedFolder] = useState(null);
   const [selectedPaths, setSelectedPaths] = useState(() => new Set());
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -83,10 +85,16 @@ function App() {
   const [duplicateScan, setDuplicateScan] = useState(null);
   const [historyEntries, setHistoryEntries] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [undoEntry, setUndoEntry] = useState(null);
+  const [undoError, setUndoError] = useState('');
+  const [historyWarning, setHistoryWarning] = useState('');
   const [excelMenuOpen, setExcelMenuOpen] = useState(false);
   const [activePage, setActivePage] = useState('files');
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [typeMenuOpen, setTypeMenuOpen] = useState(false);
+
+  const undoableEntries = useMemo(() => getUndoableEntries(historyEntries), [historyEntries]);
+  const latestEntry = undoableEntries[0];
 
   const filteredMedia = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -186,9 +194,10 @@ function App() {
     setHistoryLoading(true);
     try {
       const result = await window.albumApi.getHistory();
-      setHistoryEntries(Array.isArray(result?.entries) ? result.entries : []);
+      setHistoryEntries(Array.isArray(result?.entries) ? result.entries.filter(entry => entry?.id) : []);
+      setHistoryWarning(result?.sessionOnly ? '历史记录保存失败，新操作只能在本次打开期间撤销。' : '');
     } catch {
-      setHistoryEntries([]);
+      setHistoryWarning('读取操作历史失败，请稍后刷新。');
     } finally {
       setHistoryLoading(false);
     }
@@ -240,6 +249,9 @@ function App() {
     const selectedDirectory = await window.albumApi.selectDirectory();
     if (selectedDirectory) {
       setDirectory(selectedDirectory);
+      setScannedFolder(null);
+      setMedia([]);
+      setSelectedPaths(new Set());
       setStatus({ tone: 'idle', text: '文件夹已选择，可以扫描' });
       setLastResult(null);
       setSpreadsheetPlan(null);
@@ -267,7 +279,9 @@ function App() {
     setSpreadsheetPlan(null);
     setDuplicateScan(null);
     try {
-      const result = await window.albumApi.scanDirectory({ directory, recursive });
+      const folder = { directory, recursive };
+      const result = await window.albumApi.scanDirectory(folder);
+      setScannedFolder(folder);
       setMedia(result.items);
       setSelectedPaths(new Set(result.items.map((item) => item.path)));
       setStatus({ tone: 'success', text: `扫描完成：${result.items.length} 个文件` });
@@ -447,28 +461,65 @@ function App() {
     setStatus({ tone: 'idle', text: '已清除表格改名预览' });
   }, []);
 
-  const undoHistoryEntry = useCallback(
-    async (entry) => {
-      if (!entry?.results?.length) {
-        setStatus({ tone: 'warning', text: '这条历史没有可撤销的文件记录' });
-        return;
-      }
-      setBusy(true);
-      setStatus({ tone: 'loading', text: '正在按历史记录撤销...' });
-      setOperationProgress({ phase: 'undo', current: 0, total: entry.results.length });
-      try {
-        const result = await window.albumApi.undoOperations(entry.results, { historyId: entry.id });
-        setLastResult(null);
-        setStatus({ tone: 'success', text: `撤销成功：${result.count} 个文件，请重新扫描查看最新结果` });
-        await refreshHistory();
-      } catch (error) {
-        setStatus({ tone: 'danger', text: error.message || '历史撤销失败，请检查文件是否被占用' });
-      } finally {
-        setBusy(false);
-      }
-    },
-    [refreshHistory]
-  );
+  const refreshAfterChange = useCallback(async (message, action = 'execute') => {
+    setSelectedPaths(new Set());
+    setSpreadsheetPlan(null);
+    setDuplicateScan(null);
+    setOperationProgress(null);
+    setStatus({ tone: 'success', text: message, action });
+    await refreshHistory();
+    if (!scannedFolder) return;
+    try {
+      const result = await window.albumApi.scanDirectory(scannedFolder);
+      setMedia(result.items);
+    } catch {
+      setMedia([]);
+      setStatus({ tone: 'warning', text: `${message}。列表刷新失败，请重新扫描。`, action });
+    }
+  }, [refreshHistory, scannedFolder]);
+
+  const requestUndo = useCallback((entry) => {
+    if (!entry || busy || historyLoading || confirmOpen || confirmTimeOpen || undoEntry) return;
+    setPageMenuOpen(false);
+    setTypeMenuOpen(false);
+    setExcelMenuOpen(false);
+    setUndoError('');
+    setUndoEntry(entry);
+  }, [busy, historyLoading, confirmOpen, confirmTimeOpen, undoEntry]);
+
+  const undoLastOperations = useCallback(() => requestUndo(latestEntry), [requestUndo, latestEntry]);
+
+  useEffect(() => {
+    function onKeyDown(event) {
+      if (!event.ctrlKey || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'z') return;
+      if (event.target.closest?.('input, textarea, [contenteditable]') || event.isComposing) return;
+      if (!latestEntry || event.repeat || event.defaultPrevented) return;
+      event.preventDefault();
+      undoLastOperations();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [latestEntry, undoLastOperations]);
+
+  async function confirmUndo() {
+    if (busy || !undoEntry) return;
+    setBusy(true);
+    setUndoError('');
+    setOperationProgress({ phase: 'undo', current: 0, total: undoEntry.results.length });
+    try {
+      const result = await window.albumApi.undoOperations(undoEntry.id);
+      setLastResult(null);
+      setUndoEntry(null);
+      await refreshAfterChange(`已撤销${operationName(undoEntry)}，恢复了 ${result.count} 个文件`, 'undo');
+    } catch (error) {
+      const message = error.message?.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      setUndoError(message || '撤销失败，请检查文件是否被占用。');
+      await refreshHistory();
+    } finally {
+      setOperationProgress(null);
+      setBusy(false);
+    }
+  }
 
   const requestApplyFileTimes = useCallback(() => {
     if (fileTimePlan.length === 0) {
@@ -553,37 +604,13 @@ function App() {
         label: activeOperationCopy.buttonLabel
       });
       setLastResult({ ...result, successText: activeOperationCopy.successText });
-      setStatus({
-        tone: 'success',
-        text: `${activeOperationCopy.successText}：${result.count} 个文件，请重新扫描查看最新结果`
-      });
-      await refreshHistory();
+      await refreshAfterChange(`${activeOperationCopy.successText}：${result.count} 个文件`);
     } catch (error) {
       setStatus({ tone: 'danger', text: error.message || '执行失败，未完成的文件已尝试回滚' });
     } finally {
       setBusy(false);
     }
-  }, [activeOperationCopy.buttonLabel, activeOperationCopy.successText, activeOperationPlan, operationMode, refreshHistory, spreadsheetPlan]);
-
-  const undoLastOperations = useCallback(async () => {
-    if (!lastResult?.results?.length) {
-      setStatus({ tone: 'warning', text: '没有可撤销的操作' });
-      return;
-    }
-    setBusy(true);
-    setStatus({ tone: 'loading', text: '正在撤销上次操作...' });
-    setOperationProgress({ phase: 'undo', current: 0, total: lastResult.results.length });
-    try {
-      const result = await window.albumApi.undoOperations(lastResult.results);
-      setLastResult(null);
-      setStatus({ tone: 'success', text: `撤销成功：${result.count} 个文件，请重新扫描查看最新结果` });
-      await refreshHistory();
-    } catch (error) {
-      setStatus({ tone: 'danger', text: error.message || '撤销失败，请检查文件是否被占用' });
-    } finally {
-      setBusy(false);
-    }
-  }, [lastResult, refreshHistory]);
+  }, [activeOperationCopy.buttonLabel, activeOperationCopy.successText, activeOperationPlan, operationMode, refreshAfterChange, spreadsheetPlan]);
 
   return (
     <main className="app-shell">
@@ -630,7 +657,7 @@ function App() {
             </div>
 
             <label className="toolbar-toggle toolbar-check" aria-label="包含子文件夹">
-              <input type="checkbox" checked={recursive} onChange={(event) => setRecursive(event.target.checked)} />
+              <input type="checkbox" checked={recursive} onChange={(event) => setRecursive(event.target.checked)} disabled={busy} />
               {recursive ? <CheckSquare size={17} /> : <Square size={17} />}
               <span>含子文件夹</span>
             </label>
@@ -641,11 +668,25 @@ function App() {
 
         <div className="toolbar-actions">
           <div className="toolbar-secondary-actions">
+            <button
+              className="button secondary toolbar-undo"
+              type="button"
+              onClick={undoLastOperations}
+              disabled={busy || historyLoading || !latestEntry}
+              title={latestEntry
+                ? `撤销上次${operationName(latestEntry)}（${latestEntry.results.length} 个文件，Ctrl+Z）`
+                : '暂无可撤销的改名或移动操作'}
+              aria-keyshortcuts="Control+Z"
+            >
+              <Undo2 size={17} />
+              撤销
+            </button>
             <div className="toolbar-menu-control">
               <button
                 className={`button secondary toolbar-menu-button${pageMenuOpen ? ' active' : ''}`}
                 type="button"
                 onClick={togglePageMenu}
+                disabled={busy}
                 aria-label="页面"
                 aria-haspopup="menu"
                 aria-expanded={pageMenuOpen}
@@ -704,7 +745,7 @@ function App() {
 
           {activePage === 'files' && (
             <div className="toolbar-primary-actions">
-            <button className="button secondary" type="button" onClick={chooseDirectory}>
+            <button className="button secondary" type="button" onClick={chooseDirectory} disabled={busy}>
               <FolderOpen size={18} />
               选择文件夹
             </button>
@@ -760,11 +801,12 @@ function App() {
                   </button>
                 ))}
               </div>
-              <span>{status.text}</span>
+              <span role="status" title={status.text}>{status.text}</span>
             </div>
             <strong>{formatBytes(stats.totalSize)}</strong>
           </div>
 
+          {historyWarning && <div className="history-warning" role="alert">{historyWarning}</div>}
           {media.length === 0 ? (
             <EmptyState />
           ) : (
@@ -822,7 +864,7 @@ function App() {
             </div>
             {operationMode !== 'rename' && (
               <div className="destination-control">
-                <button className="button secondary stretch" type="button" onClick={chooseDestination}>
+                <button className="button secondary stretch" type="button" onClick={chooseDestination} disabled={busy}>
                   <FolderInput size={18} />
                   选择目标文件夹
                 </button>
@@ -916,8 +958,8 @@ function App() {
                 <CheckSquare size={18} />
                 {lastResult.successText}：{lastResult.count} 个文件
               </span>
-              {lastResult.results?.length > 0 && (
-                <button className="button secondary" type="button" onClick={undoLastOperations} disabled={busy}>
+              {latestEntry && latestEntry.id === lastResult.historyId && (
+                <button className="button secondary" type="button" onClick={undoLastOperations} disabled={busy || historyLoading}>
                   撤销上次操作
                 </button>
               )}
@@ -999,10 +1041,13 @@ function App() {
       ) : (
         <HistoryPage
           entries={historyEntries}
+          undoableEntries={undoableEntries}
+          warning={historyWarning}
+          status={status}
           loading={historyLoading}
           busy={busy}
           onRefresh={refreshHistory}
-          onUndo={undoHistoryEntry}
+          onUndo={requestUndo}
         />
       )}
 
@@ -1023,35 +1068,61 @@ function App() {
           busy={busy}
         />
       )}
+      {undoEntry && (
+        <ConfirmUndoModal
+          entry={undoEntry}
+          error={undoError}
+          progress={operationProgress}
+          busy={busy}
+          onCancel={() => setUndoEntry(null)}
+          onConfirm={confirmUndo}
+        />
+      )}
     </main>
   );
 }
 
-function HistoryPage({ entries, loading, busy, onRefresh, onUndo }) {
+function operationName(entry) {
+  if (entry.metadata?.mode === 'spreadsheet') return '表格改名';
+  return (entry.label || '文件操作').replace(/^(应用|运行)/, '');
+}
+
+function HistoryPage({ entries, undoableEntries, warning, status, loading, busy, onRefresh, onUndo }) {
+  const undoneIds = useMemo(() => getUndoneOperationIds(entries), [entries]);
+  const activeIds = new Set(undoableEntries.map(entry => entry.id));
   return (
     <section className="history-page">
       <div className="history-page-shell">
         <header className="history-page-header">
           <h1>操作历史</h1>
-          <button className="button secondary" type="button" onClick={onRefresh} disabled={loading}>
+          <button className="button secondary" type="button" onClick={onRefresh} disabled={loading || busy}>
             <History size={17} />
             刷新历史
           </button>
         </header>
+        {warning && <div className="history-warning" role="alert">{warning}</div>}
+        {status.action === 'undo' && <div className="history-result" role="status">{status.text}</div>}
         <div className="history-list">
           {entries.map((entry) => (
             <div className="history-row" key={entry.id}>
               <div>
-                <strong>{entry.label}</strong>
+                <strong>{entry.type === 'operation' ? operationName(entry) : entry.label}</strong>
                 <span>
                   {formatHistoryTime(entry.createdAt)} · {entry.count} 个文件
                 </span>
+                {entry.results?.[0]?.from && (
+                  <span title={entry.results[0].from}>{entry.results[0].from}</span>
+                )}
               </div>
-              {entry.type === 'operation' && entry.results?.length > 0 && (
-                <button className="text-button" type="button" onClick={() => onUndo(entry)} disabled={busy}>
+              {activeIds.has(entry.id) && (
+                <button className="text-button" type="button" onClick={() => onUndo(entry)} disabled={busy || loading}>
                   <Undo2 size={14} />
                   撤销这次
                 </button>
+              )}
+              {undoneIds.has(entry.id) && <span>已撤销</span>}
+              {entry.type === 'operation' && !activeIds.has(entry.id) && !undoneIds.has(entry.id) && (
+                <span>请先撤销后续操作</span>
               )}
             </div>
           ))}
@@ -1061,6 +1132,50 @@ function HistoryPage({ entries, loading, busy, onRefresh, onUndo }) {
         </div>
       </div>
     </section>
+  );
+}
+
+function ConfirmUndoModal({ entry, error, progress, busy, onCancel, onConfirm }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="undo-dialog"
+      aria-labelledby="undo-title"
+      onCancel={event => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+    >
+      <header>
+        <Undo2 size={21} />
+        <h2 id="undo-title">撤销这次{operationName(entry)}？</h2>
+      </header>
+      <p>{formatHistoryTime(entry.createdAt)} 的操作，共 {entry.results.length} 个文件。确认后将恢复原文件名和位置。</p>
+      <div className="undo-paths">
+        {entry.results.slice(0, 5).map(item => (
+          <div key={item.to}>
+            <span>当前</span><span>{item.to}</span>
+            <strong>恢复到</strong><strong>{item.from}</strong>
+          </div>
+        ))}
+        {entry.results.length > 5 && <p>另有 {entry.results.length - 5} 个文件将一起恢复</p>}
+      </div>
+      {error && <div className="confirm-warning" role="alert">{error}</div>}
+      {busy && progress && <p role="status">正在撤销 {progress.current} / {progress.total}</p>}
+      <div className="confirm-actions">
+        <button className="button secondary" type="button" onClick={onCancel} disabled={busy}>取消</button>
+        <button className="button primary" type="button" onClick={onConfirm} disabled={busy}>
+          <Undo2 size={16} />确认撤销
+        </button>
+      </div>
+    </dialog>
   );
 }
 

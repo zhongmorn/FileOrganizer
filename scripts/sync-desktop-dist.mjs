@@ -76,7 +76,8 @@ function quotePowerShellString(value) {
 async function compressDirectory(sourceDirectory, archivePath) {
   const command = [
     "$ErrorActionPreference = 'Stop'",
-    `Compress-Archive -LiteralPath ${quotePowerShellString(sourceDirectory)} -DestinationPath ${quotePowerShellString(archivePath)} -Force`
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    `[System.IO.Compression.ZipFile]::CreateFromDirectory(${quotePowerShellString(sourceDirectory)}, ${quotePowerShellString(archivePath)}, [System.IO.Compression.CompressionLevel]::Optimal, $true, [System.Text.Encoding]::UTF8)`
   ].join('; ');
 
   await execFileAsync(

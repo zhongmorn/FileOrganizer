@@ -285,6 +285,16 @@ button {
   border-color: var(--line);
 }
 
+.button.toolbar-undo:not(:disabled) {
+  color: var(--accent-dark);
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.button.toolbar-undo:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
 .button.ghost {
   min-height: 30px;
   gap: 6px;
@@ -1019,6 +1029,7 @@ button {
 
 .history-page-shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   max-width: 940px;
   gap: 14px;
   margin: 0 auto;
@@ -1039,7 +1050,26 @@ button {
 
 .history-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
+}
+
+.history-result,
+.history-warning {
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--accent-dark);
+  background: var(--panel-soft);
+}
+
+.history-warning {
+  color: var(--red);
+  background: #fff4f2;
+}
+
+.history-row > div {
+  min-width: 0;
+  line-height: 1.6;
 }
 
 .history-row {
@@ -1079,6 +1109,13 @@ button {
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+  padding: 8px;
+  cursor: pointer;
+}
+
+.history-row .text-button:hover {
+  background: var(--panel-soft);
+  border-radius: 6px;
 }
 
 .history-empty {
@@ -1302,6 +1339,69 @@ button {
   border: 1px solid #ead2cf;
   border-radius: 8px;
   box-shadow: 0 24px 70px rgba(15, 23, 42, 0.22);
+}
+
+.undo-dialog {
+  width: min(580px, 94vw);
+  padding: 22px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.22);
+  overflow-wrap: anywhere;
+}
+
+.undo-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.undo-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--accent);
+}
+
+.undo-dialog h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 19px;
+}
+
+.undo-dialog p {
+  margin: 10px 0;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.6;
+}
+
+.undo-paths {
+  max-height: 42vh;
+  padding: 0 14px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.undo-paths > div {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 4px 10px;
+  padding: 12px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.undo-paths > div + div {
+  border-top: 1px solid var(--line);
+}
+
+.undo-paths strong {
+  color: var(--accent-dark);
+  font-weight: 600;
 }
 
 .confirm-icon {

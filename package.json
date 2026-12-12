@@ -1,7 +1,7 @@
 {
   "name": "file-organizer",
-  "version": "26.12.12",
-  "releaseVersion": "26.12.12",
+  "version": "26.12.13",
+  "releaseVersion": "26.12.13",
   "description": "文件整理：本地文件预览、批量改名、移动、表格改名和时间修改工具",
   "type": "module",
   "main": "electron/main.js",
@@ -11,7 +11,7 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "build": "vite build --outDir dist/renderer",
     "test": "vitest run",
-    "desktop": ".\\dist\\文件整理-v26.12.12.exe",
+    "desktop": ".\\dist\\文件整理-v26.12.13.exe",
     "build:desktop": "pnpm run build && pnpm exec electron-builder --win dir --x64 --publish never && node scripts/sync-desktop-dist.mjs",
     "release:desktop": "pnpm run build:desktop"
   },

@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('albumApi', {
   getHistory: () => ipcRenderer.invoke('album:get-history'),
   validateOperations: (operations) => ipcRenderer.invoke('album:validate-operations', operations),
   executeOperations: (operations, metadata) => ipcRenderer.invoke('album:execute-operations', operations, metadata),
-  undoOperations: (results, metadata) => ipcRenderer.invoke('album:undo-operations', results, metadata),
+  undoOperations: (historyId) => ipcRenderer.invoke('album:undo-operations', historyId),
   exportExcel: (items) => ipcRenderer.invoke('album:export-excel', items),
   importExcel: () => ipcRenderer.invoke('album:import-excel'),
   setFileTimes: (operations) => ipcRenderer.invoke('album:set-file-times', operations),
