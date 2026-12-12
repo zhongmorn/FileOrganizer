@@ -27,7 +27,7 @@ function quotePowerShellString(value) {
 try {
   assert(!isInside(projectRoot, verificationRoot), 'Verify releases outside the source checkout');
   await execFileAsync('powershell.exe', ['-NoProfile', '-Command',
-    `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath ${quotePowerShellString(archivePath)} -DestinationPath ${quotePowerShellString(verificationRoot)}`
+    `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory(${quotePowerShellString(archivePath)}, ${quotePowerShellString(verificationRoot)})`
   ], { windowsHide: true });
 
   const packageDirectoryName = `文件整理-v${version}`;
