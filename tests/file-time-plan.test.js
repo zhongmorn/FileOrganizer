@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFileTimePlan } from '../src/shared/file-time-plan.js';
+import { buildFileTimePlan, updateMediaTimes } from '../src/shared/file-time-plan.js';
 
 const items = [
   {
@@ -20,6 +20,25 @@ const items = [
 ];
 
 describe('file time plan', () => {
+  it('updates the visible timeline without opening files and restores embedded photo times on undo', () => {
+    const photo = { ...items[0], takenAtSource: '照片拍摄时间' };
+    const apply = [{ path: photo.path, newTimeMs: 10 }];
+    const changed = updateMediaTimes([photo, items[1]], apply);
+    expect(changed[0]).toMatchObject({ takenAtMs: 10, modifiedAtMs: 10, accessedAtMs: 10, createdAtMs: 10 });
+    expect(changed[1]).toBe(items[1]);
+    const restored = { modifiedAtMs: 150, createdAtMs: 0, accessedAtMs: 50 };
+    const changedTwice = updateMediaTimes(changed, [{ path: photo.path, newTimeMs: 20 }]);
+    const restoredManual = updateMediaTimes(changedTwice, [
+      { path: photo.path, restored: { modifiedAtMs: 10, createdAtMs: 10, accessedAtMs: 10 } }
+    ], [{ type: 'time', results: apply }]);
+    expect(restoredManual[0]).toMatchObject({ takenAtMs: 10, takenAtSource: '手动设置时间' });
+    const undone = updateMediaTimes(changed, [{ path: photo.path, restored }]);
+    expect(undone[0]).toMatchObject({ ...photo, ...restored });
+    const fromDisk = { path: 'C:/A.txt', takenAtSource: '文件修改时间', takenAtMs: 10 };
+    expect(updateMediaTimes([fromDisk], [{ path: 'c:/a.txt', restored }])[0])
+      .toMatchObject({ ...restored, takenAtMs: 150, takenAtSource: '文件修改时间' });
+  });
+
   it('assigns increasing file times in timeline order', () => {
     const startMs = Date.UTC(2026, 5, 30, 8, 0, 0);
     const plan = buildFileTimePlan(items, {

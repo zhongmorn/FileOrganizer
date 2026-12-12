@@ -1,18 +1,20 @@
 import { executeOperations, undoOperations } from '../src/shared/file-operations.js';
-import { getUndoableEntries } from '../src/shared/operation-history.js';
+import { getPathKey, getUndoableEntries } from '../src/shared/operation-history.js';
 import { appendOperationHistory, createHistoryEntry, readOperationHistory } from './operation-history.js';
-import { applyFileTimes } from './file-time.js';
+import { applyFileTimes, undoFileTimes } from './file-time.js';
 
 // A round trip to another drive creates a new file ID. Follow only verified
 // restores of the same path and ID when undoing an earlier rename.
 function currentResults(entry, entries) {
-  const byPath = new Map(entry.results.map(result => [result.to, result]));
+  const byPath = new Map(entry.results.map(result => [getPathKey(entry.type === 'time' ? result.path : result.to), result]));
   for (const newer of entries.slice(0, entries.indexOf(entry)).reverse()) {
     if (newer?.type !== 'undo' || !Array.isArray(newer.results)) continue;
     for (const restored of newer.results) {
-      const previous = byPath.get(restored?.to);
+      if (typeof restored?.to !== 'string' || !restored.previousFileId) continue;
+      const key = getPathKey(restored.to);
+      const previous = byPath.get(key);
       if (previous?.fileId && restored.previousFileId === previous.fileId && restored.fileId) {
-        byPath.set(restored.to, { ...previous, fileId: restored.fileId });
+        byPath.set(key, { ...previous, fileId: restored.fileId });
       }
     }
   }
@@ -60,21 +62,33 @@ export function createFileActions(historyFile) {
     },
     getHistory,
     execute(operations, metadata, options) {
-      return changeFiles(async () => ({
-        result: await executeOperations(operations, options),
-        entry: {
-          type: 'operation',
-          label: metadata?.label || '文件操作',
-          metadata: { mode: metadata?.mode || 'operation' }
-        }
-      }));
+      return changeFiles(async () => {
+        const result = await executeOperations(operations, options);
+        const details = { mode: metadata?.mode || 'operation' };
+        if (result.createdDirectories?.length) details.createdDirectories = result.createdDirectories;
+        return {
+          result,
+          entry: { type: 'operation', label: metadata?.label || '文件操作', metadata: details }
+        };
+      });
     },
     undo(historyId, options) {
       return changeFiles(async entries => {
         const source = getUndoableEntries(entries).find(entry => entry.id === historyId);
         if (!source) throw new Error('这次操作已撤销或有后续改动，请刷新操作历史');
         const operations = currentResults(source, entries);
-        const result = await undoOperations(operations, options);
+        const metadata = { sourceHistoryId: source.id };
+        if (source.type === 'time') {
+          return {
+            result: await undoFileTimes(operations, options),
+            entry: { type: 'undo', label: '恢复文件时间', metadata }
+          };
+        }
+        const result = await undoOperations(operations, {
+          ...options,
+          createdDirectories: source.metadata?.createdDirectories
+        });
+        if (result.removedDirectoryCount) metadata.removedDirectoryCount = result.removedDirectoryCount;
         const priorIds = new Map(source.results.map(item => [item.from, item.sourceFileId || item.fileId]));
         for (const restored of result.results) {
           const previousId = priorIds.get(restored.to);
@@ -84,7 +98,7 @@ export function createFileActions(historyFile) {
         }
         return {
           result,
-          entry: { type: 'undo', label: '撤销操作', metadata: { sourceHistoryId: source.id } }
+          entry: { type: 'undo', label: '撤销操作', metadata }
         };
       });
     },

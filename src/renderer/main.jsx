@@ -29,7 +29,7 @@ import { DEFAULT_FOLDER_TEMPLATE, DEFAULT_NAME_TEMPLATE } from '../shared/defaul
 import { getOperationCopy } from '../shared/operation-copy.js';
 import { getUndoableEntries, getUndoneOperationIds } from '../shared/operation-history.js';
 import { buildSpreadsheetRenamePlan } from '../shared/excel-rename.js';
-import { buildFileTimePlan } from '../shared/file-time-plan.js';
+import { buildFileTimePlan, updateMediaTimes } from '../shared/file-time-plan.js';
 import { buildMovePlan, buildRenamePlan, mergeRenameAndMovePlans } from '../shared/rename-plan.js';
 import { OPERATION_MODES, SELECTION_ACTIONS } from '../shared/ui-layout.js';
 import './styles.css';
@@ -194,8 +194,10 @@ function App() {
     setHistoryLoading(true);
     try {
       const result = await window.albumApi.getHistory();
-      setHistoryEntries(Array.isArray(result?.entries) ? result.entries.filter(entry => entry?.id) : []);
+      const entries = Array.isArray(result?.entries) ? result.entries.filter(entry => entry?.id) : [];
+      setHistoryEntries(entries);
       setHistoryWarning(result?.sessionOnly ? '历史记录保存失败，新操作只能在本次打开期间撤销。' : '');
+      return entries;
     } catch {
       setHistoryWarning('读取操作历史失败，请稍后刷新。');
     } finally {
@@ -510,7 +512,14 @@ function App() {
       const result = await window.albumApi.undoOperations(undoEntry.id);
       setLastResult(null);
       setUndoEntry(null);
-      await refreshAfterChange(`已撤销${operationName(undoEntry)}，恢复了 ${result.count} 个文件`, 'undo');
+      if (undoEntry.type === 'time') {
+        const remaining = getUndoableEntries(await refreshHistory());
+        setMedia(current => updateMediaTimes(current, result.results, remaining));
+        setStatus({ tone: 'success', action: 'undo', text: `已恢复 ${result.count} 个文件的创建、修改和访问时间` });
+      } else {
+        const cleanup = result.removedDirectoryCount ? `，清理了 ${result.removedDirectoryCount} 个空文件夹` : '';
+        await refreshAfterChange(`已撤销${operationName(undoEntry)}，恢复了 ${result.count} 个文件${cleanup}`, 'undo');
+      }
     } catch (error) {
       const message = error.message?.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
       setUndoError(message || '撤销失败，请检查文件是否被占用。');
@@ -541,32 +550,19 @@ function App() {
     }
     setConfirmTimeOpen(false);
     setBusy(true);
+    setLastResult(null);
     setStatus({ tone: 'loading', text: '正在修改文件时间...' });
     setOperationProgress({ phase: 'time', current: 0, total: fileTimePlan.length });
     try {
       const result = await window.albumApi.setFileTimes(fileTimePlan);
-      const updatedTimes = new Map(result.results.map((item) => [item.path, item.newTimeMs]));
-      setMedia((current) =>
-        current.map((item) => {
-          const newTimeMs = updatedTimes.get(item.path);
-          if (!newTimeMs) {
-            return item;
-          }
-          return {
-            ...item,
-            createdAtMs: newTimeMs,
-            modifiedAtMs: newTimeMs,
-            takenAtMs: newTimeMs,
-            takenAtSource: '手动设置时间'
-          };
-        })
-      );
-      setLastResult(null);
+      setMedia(current => updateMediaTimes(current, result.results));
+      setLastResult({ historyId: result.historyId, count: result.count, successText: '改时间成功' });
       setStatus({ tone: 'success', text: `改时间成功：${result.count} 个文件` });
       await refreshHistory();
     } catch (error) {
       setStatus({ tone: 'danger', text: error.message || '修改文件时间失败' });
     } finally {
+      setOperationProgress(null);
       setBusy(false);
     }
   }, [fileTimePlan, refreshHistory]);
@@ -675,7 +671,7 @@ function App() {
               disabled={busy || historyLoading || !latestEntry}
               title={latestEntry
                 ? `撤销上次${operationName(latestEntry)}（${latestEntry.results.length} 个文件，Ctrl+Z）`
-                : '暂无可撤销的改名或移动操作'}
+                : '暂无可撤销的文件操作'}
               aria-keyshortcuts="Control+Z"
             >
               <Undo2 size={17} />
@@ -1083,6 +1079,7 @@ function App() {
 }
 
 function operationName(entry) {
+  if (entry.type === 'time') return '修改文件时间';
   if (entry.metadata?.mode === 'spreadsheet') return '表格改名';
   return (entry.label || '文件操作').replace(/^(应用|运行)/, '');
 }
@@ -1106,13 +1103,14 @@ function HistoryPage({ entries, undoableEntries, warning, status, loading, busy,
           {entries.map((entry) => (
             <div className="history-row" key={entry.id}>
               <div>
-                <strong>{entry.type === 'operation' ? operationName(entry) : entry.label}</strong>
+                <strong>{operationName(entry)}</strong>
                 <span>
                   {formatHistoryTime(entry.createdAt)} · {entry.count} 个文件
                 </span>
-                {entry.results?.[0]?.from && (
-                  <span title={entry.results[0].from}>{entry.results[0].from}</span>
+                {entry.results?.[0] && (
+                  <span title={entry.results[0].from || entry.results[0].path}>{entry.results[0].from || entry.results[0].path}</span>
                 )}
+                {entry.metadata?.removedDirectoryCount > 0 && <span>清理了 {entry.metadata.removedDirectoryCount} 个空文件夹</span>}
               </div>
               {activeIds.has(entry.id) && (
                 <button className="text-button" type="button" onClick={() => onUndo(entry)} disabled={busy || loading}>
@@ -1121,8 +1119,8 @@ function HistoryPage({ entries, undoableEntries, warning, status, loading, busy,
                 </button>
               )}
               {undoneIds.has(entry.id) && <span>已撤销</span>}
-              {entry.type === 'operation' && !activeIds.has(entry.id) && !undoneIds.has(entry.id) && (
-                <span>请先撤销后续操作</span>
+              {entry.type !== 'undo' && !activeIds.has(entry.id) && !undoneIds.has(entry.id) && (
+                <span>{getUndoableEntries([entry]).length ? '请先撤销后续操作' : '记录不完整，无法撤销'}</span>
               )}
             </div>
           ))}
@@ -1137,6 +1135,7 @@ function HistoryPage({ entries, undoableEntries, warning, status, loading, busy,
 
 function ConfirmUndoModal({ entry, error, progress, busy, onCancel, onConfirm }) {
   const dialog = useRef(null);
+  const isTime = entry.type === 'time';
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
@@ -1155,11 +1154,22 @@ function ConfirmUndoModal({ entry, error, progress, busy, onCancel, onConfirm })
     >
       <header>
         <Undo2 size={21} />
-        <h2 id="undo-title">撤销这次{operationName(entry)}？</h2>
+        <h2 id="undo-title">{isTime ? '恢复原来的文件时间？' : `撤销这次${operationName(entry)}？`}</h2>
       </header>
-      <p>{formatHistoryTime(entry.createdAt)} 的操作，共 {entry.results.length} 个文件。确认后将恢复原文件名和位置。</p>
+      <p>
+        {formatHistoryTime(entry.createdAt)} 的操作，共 {entry.results.length} 个文件。
+        {isTime ? '将分别恢复每个文件原来的创建、修改和访问时间。' : '确认后将恢复原文件名和位置。'}
+      </p>
       <div className="undo-paths">
-        {entry.results.slice(0, 5).map(item => (
+        {entry.results.slice(0, 5).map(item => isTime ? (
+          <div className="undo-times" key={item.path}>
+            <span className="undo-time-path">{item.path}</span>
+            <span>当时设为</span><span>{formatDateTimeText(item.newTimeMs)}</span>
+            <strong>创建时间</strong><strong>{formatDateTimeText(item.previous.createdAtMs)}</strong>
+            <strong>修改时间</strong><strong>{formatDateTimeText(item.previous.modifiedAtMs)}</strong>
+            <strong>访问时间</strong><strong>{formatDateTimeText(item.previous.accessedAtMs)}</strong>
+          </div>
+        ) : (
           <div key={item.to}>
             <span>当前</span><span>{item.to}</span>
             <strong>恢复到</strong><strong>{item.from}</strong>
@@ -1167,6 +1177,9 @@ function ConfirmUndoModal({ entry, error, progress, busy, onCancel, onConfirm })
         ))}
         {entry.results.length > 5 && <p>另有 {entry.results.length - 5} 个文件将一起恢复</p>}
       </div>
+      {entry.metadata?.createdDirectories?.length > 0 && (
+        <p>还原文件后，会自动删除本次整理新建且仍为空的文件夹。已有文件夹和有内容的文件夹都会保留。</p>
+      )}
       {error && <div className="confirm-warning" role="alert">{error}</div>}
       {busy && progress && <p role="status">正在撤销 {progress.current} / {progress.total}</p>}
       <div className="confirm-actions">
@@ -1250,7 +1263,7 @@ function ConfirmTimeModal({ operations, onCancel, onConfirm, busy }) {
         <div className="confirm-body">
           <h2 id="confirm-time-title">确认修改 {operations.length} 个文件的时间？</h2>
           <p>确认后会直接修改真实文件的创建、修改和访问时间，并按下方顺序留出间隔。</p>
-          <div className="confirm-warning">这里不是预览按钮。点“确认修改”后，软件会开始写入文件时间。</div>
+          <div className="confirm-warning">确认后会写入文件时间。需要还原时，点顶部“撤销”或按 Ctrl+Z。</div>
           <div className="confirm-samples">
             {operations.slice(0, 5).map((operation) => (
               <div className="confirm-sample-row" key={`${operation.path}-${operation.newTimeMs}`}>

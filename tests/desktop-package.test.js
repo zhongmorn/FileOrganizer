@@ -25,9 +25,11 @@ describe('desktop package entrypoint', () => {
     expect(existsSync(sourceMainPath)).toBe(true);
     expect(sourcePackage.name).toBe('file-organizer');
     expect(sourcePackage.scripts.desktop).toBe(`.\\dist\\文件整理-v${sourcePackage.releaseVersion}.exe`);
-    expect(sourcePackage.version).toBe(
-      sourcePackage.releaseVersion.split('.').map(Number).join('.')
-    );
+    // Same-day Windows builds append a fourth component to the package version.
+    const [year, month, day, revision] = sourcePackage.releaseVersion.split('.');
+    expect(sourcePackage.releaseVersion).toMatch(/^\d{2}\.\d{2}\.\d{2}(?:\.[1-9]\d*)?$/);
+    expect(sourcePackage.version).toBe([year, month, day].map(Number).join('.'));
+    expect(sourcePackage.build.buildNumber).toBe(revision);
     expect(sourcePackage.scripts['build:desktop']).toBe(
       'pnpm run build && pnpm exec electron-builder --win dir --x64 --publish never && node scripts/sync-desktop-dist.mjs'
     );

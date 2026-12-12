@@ -1399,6 +1399,18 @@ button {
   border-top: 1px solid var(--line);
 }
 
+.undo-paths > .undo-times {
+  grid-template-columns: 70px minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+}
+
+.undo-time-path {
+  grid-column: 1 / -1;
+  margin-bottom: 4px;
+  color: var(--text);
+  font-weight: 600;
+}
+
 .undo-paths strong {
   color: var(--accent-dark);
   font-weight: 600;

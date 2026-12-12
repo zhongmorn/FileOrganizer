@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ describe('file action history', () => {
   let actions;
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'file-organizer-actions-'));
+    root = await mkdtemp(join(await realpath(tmpdir()), 'file-organizer-actions-'));
     historyFile = join(root, 'history.json');
     original = join(root, '原名.jpg');
     renamed = join(root, '新文件名.png');
@@ -39,6 +39,46 @@ describe('file action history', () => {
     expect(await readFile(original, 'utf8')).toBe('photo');
     expect(getUndoableEntries((await actions.getHistory()).entries)).toEqual([]);
   });
+
+  it('persists the created folder list and removes only new empty folders on undo', async () => {
+    const existing = join(root, '已存在');
+    const automatic = join(existing, '自动创建');
+    await mkdir(existing);
+    const first = await actions.execute([
+      { from: original, to: join(automatic, '子文件夹', '新文件名.jpg'), changed: true }
+    ]);
+    const reopened = createFileActions(historyFile);
+    const { entries } = await reopened.getHistory();
+    expect(entries[0].metadata.createdDirectories).toHaveLength(2);
+    const result = await reopened.undo(first.historyId);
+    expect(result.removedDirectoryCount).toBe(2);
+    await expect(stat(automatic)).rejects.toHaveProperty('code', 'ENOENT');
+    expect((await stat(existing)).isDirectory()).toBe(true);
+    expect(await readFile(original, 'utf8')).toBe('photo');
+  });
+
+  it('restores time, name and original folder in the correct order across restarts', async () => {
+    const before = await stat(original, { bigint: true });
+    const changes = await actions.setTimes([{ path: original, newTimeMs: Date.UTC(2025, 7, 9) }]);
+    const moved = join(root, '存档', '改名后.jpg');
+    const move = await actions.execute([{ from: original, to: moved, changed: true }]);
+    const reopened = createFileActions(historyFile);
+    await expect(reopened.undo(changes.historyId)).rejects.toThrow('后续改动');
+    await reopened.undo(move.historyId);
+    await expect(stat(join(root, '存档'))).rejects.toHaveProperty('code', 'ENOENT');
+    const undo = await reopened.undo(changes.historyId);
+    const after = await stat(original, { bigint: true });
+    expect(undo.results[0]).toMatchObject({ path: original, restored: changes.results[0].previous });
+    if (process.platform === 'win32') {
+      expect(after.birthtimeNs).toBe(before.birthtimeNs);
+      expect(after.mtimeNs).toBe(before.mtimeNs);
+      expect(after.atimeNs).toBe(before.atimeNs);
+    } else {
+      expect(Math.abs(Number(after.mtimeNs - before.mtimeNs))).toBeLessThan(1_000_000);
+    }
+    await expect(actions.undo(changes.historyId)).rejects.toThrow('已撤销');
+    expect(getUndoableEntries((await actions.getHistory()).entries)).toEqual([]);
+  }, 60000);
 
   it('guards concurrent requests and allows retry after an original path conflict', async () => {
     const { historyId } = await actions.execute([{ from: original, to: renamed, changed: true }]);

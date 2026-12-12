@@ -4,6 +4,12 @@
 
 This file documents notable changes to File Organizer.
 
+## [26.12.13.1] - 2026-12-13
+
+- Undo a time edit with **Undo**, **Ctrl+Z**, or **Operation History** after restarting. Each file gets its own original creation, modification, and access times back.
+- Undoing a move or a rename-and-move now removes empty folders created by that batch, starting with the deepest folder. Pre-existing folders, folders with contents, and folders from older releases are kept.
+- Fixed a Windows issue that could leave creation times unchanged. Time undo now checks the entire batch for replacements or subsequent edits before restoring timestamps.
+
 ## [26.12.13] - 2026-12-13
 
 - Use **Undo** in the top toolbar or press **Ctrl+Z** outside text fields to reverse the most recent eligible rename, move, rename-and-move, or Excel rename batch. Review the current and original paths before confirming. The file list refreshes when undo succeeds.

@@ -92,6 +92,41 @@ function undo(id, results, sourceHistoryId) {
 }
 
 describe('undoable operation history', () => {
+  it('orders time edits alongside renames and recognizes only a complete matching restore', () => {
+    const previous = { createdAtMs: 12, modifiedAtMs: 34.5, accessedAtMs: 56 };
+    const renamed = batch('rename', [moved('C:/a', 'C:/b')]);
+    const time = {
+      id: 'time', type: 'time', count: 2,
+      results: ['c:/B', 'C:/c'].map(path => ({ path, ok: true, previous, newTimeMs: 70 }))
+    };
+    const movedAgain = batch('move', [moved('C:/c', 'C:/d')]);
+    const history = [movedAgain, time, renamed];
+    expect(getUndoableEntries(history)).toEqual([movedAgain]);
+    history.unshift(undo('undo-move', [moved('C:/d', 'C:/c')], movedAgain.id));
+    expect(getUndoableEntries(history)).toEqual([time]);
+
+    const restored = time.results.map(({ path }) => ({ ok: true, path, restored: previous }));
+    const partial = undo('partial', restored.slice(0, 1), time.id);
+    const wrong = undo('wrong', restored.map(r => ({ ...r, restored: { ...previous, accessedAtMs: 0 } })), time.id);
+    expect(getUndoableEntries([partial, wrong, ...history])).toEqual([time]);
+    history.unshift(undo('undo-time', restored.reverse(), time.id));
+    expect(getUndoableEntries(history)).toEqual([renamed]);
+    expect(getUndoneOperationIds(history)).toEqual(new Set([time.id, movedAgain.id]));
+  });
+
+  it('omits time records without complete and distinct file snapshots', () => {
+    const previous = { createdAtMs: 0, accessedAtMs: 3, modifiedAtMs: 9 };
+    const item = { path: 'C:/a', ok: true, newTimeMs: 50, previous };
+    const time = { id: 'time', type: 'time', results: [item] };
+    expect(getUndoableEntries([time])).toEqual([time]);
+    expect(getUndoableEntries([{ ...time, count: 2 }])).toEqual([]);
+    for (const invalid of [{ previous: {} }, { previous: { ...previous, accessedAtMs: null } },
+      { path: '' }, { ok: false }, { newTimeMs: NaN }]) {
+      expect(getUndoableEntries([{ ...time, results: [{ ...item, ...invalid }] }])).toEqual([]);
+    }
+    expect(getUndoableEntries([{ ...time, results: [item, { ...item, path: 'c:/A' }] }])).toEqual([]);
+  });
+
   it('never offers a partial undo when a saved batch repeats a source or destination', () => {
     const badSource = batch('bad-source', [moved('a', 'b'), moved('a', 'c')]);
     const badTarget = batch('bad-target', [moved('x', 'C:/A.jpg'), moved('y', 'c:/a.jpg')]);

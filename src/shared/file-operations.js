@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, mkdtemp, rename, rmdir, stat, unlink } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, mkdtemp, realpath, rename, rmdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 export async function validateOperationConflicts(operations) {
@@ -15,8 +15,11 @@ export async function undoOperations(results, options = {}) {
   const completed = Array.isArray(results)
     ? results.filter((operation) => operation?.ok && operation.from && operation.to)
     : [];
+  const allowedDirectories = targetAncestors(completed);
   const reversed = completed.reverse().map(({ from, to, fileId }) => ({ from: to, to: from, fileId }));
-  return moveBatch(reversed, 'undo', options);
+  const result = await moveBatch(reversed, 'undo', options);
+  const removedDirectoryCount = await removeCreatedDirectories(options.createdDirectories, allowedDirectories);
+  return { ...result, removedDirectoryCount };
 }
 
 async function moveBatch(operations, phase, options) {
@@ -49,6 +52,8 @@ async function moveBatch(operations, phase, options) {
   }
 
   const stageDirectories = new Map();
+  const readyDirectories = new Set();
+  const createdDirectories = [];
   const staged = [];
   const results = [];
   let completed = false;
@@ -69,7 +74,7 @@ async function moveBatch(operations, phase, options) {
     }
 
     for (const entry of staged) {
-      await mkdir(path.dirname(entry.to), { recursive: true });
+      await ensureDestinationDirectory(path.dirname(path.resolve(entry.to)), readyDirectories, createdDirectories);
       entry.outputId = await publishFile(entry.temporaryPath, entry.to, entry.sourceFileId);
       entry.published = true;
       const result = { from: entry.from, to: entry.to, ok: true };
@@ -97,9 +102,16 @@ async function moveBatch(operations, phase, options) {
     }
     // A nonempty staging directory holds files that could not be restored safely.
     await Promise.allSettled([...stageDirectories.values()].map((directory) => rmdir(directory)));
+    if (!completed) {
+      await removeCreatedDirectories(createdDirectories, targetAncestors(planned));
+    }
   }
 
-  return { ok: true, count: results.length, results };
+  const result = { ok: true, count: results.length, results };
+  if (phase === 'execute' && createdDirectories.length > 0) {
+    result.createdDirectories = createdDirectories;
+  }
+  return result;
 }
 
 async function rollbackMoves(staged) {
@@ -210,6 +222,95 @@ async function validateTargetDirectory(directory, targets, checked) {
     await validateTargetDirectory(parent, targets, checked);
   }
   checked.add(key);
+}
+
+async function ensureDestinationDirectory(directory, readyDirectories, createdDirectories) {
+  const key = normalizePath(directory);
+  if (readyDirectories.has(key)) {
+    return;
+  }
+
+  const parent = path.dirname(directory);
+  if (!(await readPathStats(directory)) && parent !== directory) {
+    await ensureDestinationDirectory(parent, readyDirectories, createdDirectories);
+    try {
+      // A successful, nonrecursive mkdir is the proof that this operation created it.
+      await mkdir(directory);
+      const fileId = await readDirectoryId(directory).catch(() => null);
+      if (fileId) {
+        createdDirectories.push({ path: directory, fileId });
+      }
+      readyDirectories.add(key);
+      return;
+    } catch (error) {
+      if (error.code !== 'EEXIST') {
+        throw error;
+      }
+    }
+  }
+
+  if (!(await stat(directory)).isDirectory()) {
+    throw new Error(`目标目录已被文件占用：${directory}`);
+  }
+  readyDirectories.add(key);
+}
+
+function targetAncestors(operations) {
+  const directories = new Set();
+  for (const { to } of operations) {
+    let directory = path.dirname(path.resolve(to));
+    while (directory !== path.dirname(directory)) {
+      const key = normalizePath(directory);
+      if (directories.has(key)) {
+        break;
+      }
+      directories.add(key);
+      directory = path.dirname(directory);
+    }
+  }
+  return directories;
+}
+
+async function removeCreatedDirectories(records, allowedDirectories) {
+  if (!Array.isArray(records)) {
+    return 0;
+  }
+
+  const candidates = new Map();
+  for (const record of records) {
+    if (typeof record?.path !== 'string' || !path.isAbsolute(record.path) || typeof record.fileId !== 'string') {
+      continue;
+    }
+    const directory = path.resolve(record.path);
+    const key = normalizePath(directory);
+    if (allowedDirectories.has(key)) {
+      candidates.set(key, { path: directory, fileId: record.fileId });
+    }
+  }
+
+  let removed = 0;
+  // Every child path is longer than its parent, so subfolders are removed first.
+  for (const entry of [...candidates.values()].sort((a, b) => b.path.length - a.path.length)) {
+    try {
+      if (await readDirectoryId(entry.path) === entry.fileId) {
+        // rmdir refuses nonempty directories, including those containing hidden files.
+        await rmdir(entry.path);
+        removed += 1;
+      }
+    } catch {
+      // Folder cleanup is best effort and must not invalidate the file operation.
+    }
+  }
+  return removed;
+}
+
+async function readDirectoryId(directory) {
+  const stats = await readPathStats(directory);
+  const fileId = stats?.isDirectory() && getFileId(stats);
+  if (!fileId || !stats.birthtimeNs || normalizePath(await realpath(directory)) !== normalizePath(directory)) {
+    return null;
+  }
+  return `${fileId}:${stats.birthtimeNs}`;
 }
 
 async function readPathStats(filePath) {

@@ -36,7 +36,8 @@ describe('release automation', () => {
     expect(workflow).toContain('cancel-in-progress: false');
     expect(workflow).toContain('$tag -ne $expectedTag');
     expect(workflow).toContain('$tagCommit -ne $headCommit');
-    expect(workflow).toContain('CHANGELOG_EN.md');
+    expect(workflow).toContain("Get-ReleaseSection 'CHANGELOG.md'");
+    expect(workflow).toContain("Get-ReleaseSection 'CHANGELOG_EN.md'");
     expect(workflow).toContain('releaseVersion');
     expect(workflow).toContain('ASSET_NAME');
     expect(workflow).toContain('$releaseLabel = "V$($tag.Substring(1))"');

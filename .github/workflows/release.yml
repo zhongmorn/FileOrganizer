@@ -85,12 +85,19 @@ jobs:
             }
           }
 
-          $changelog = Get-Content CHANGELOG_EN.md -Raw
-          $sectionStart = $changelog.IndexOf("## [$($package.releaseVersion)] - ")
-          if ($sectionStart -lt 0) { throw 'Current release notes are missing from CHANGELOG_EN.md' }
-          $sectionEnd = $changelog.IndexOf("`n## [", $sectionStart)
-          $notes = if ($sectionEnd -lt 0) { $changelog.Substring($sectionStart) } else { $changelog.Substring($sectionStart, $sectionEnd - $sectionStart) }
-          $notes = $notes.Trim() + "`n`nExtract the entire ZIP into a fresh folder and run 文件整理-v$($package.releaseVersion).exe. Keep all files and subfolders together."
+          function Get-ReleaseSection([string]$fileName) {
+            $changelog = Get-Content -LiteralPath $fileName -Raw -Encoding utf8
+            $sectionStart = $changelog.IndexOf("## [$($package.releaseVersion)] - ")
+            if ($sectionStart -lt 0) { throw "Current release notes are missing from $fileName" }
+            $bodyStart = $changelog.IndexOf("`n", $sectionStart)
+            $sectionEnd = $changelog.IndexOf("`n## [", $bodyStart)
+            if ($sectionEnd -lt 0) { $sectionEnd = $changelog.Length }
+            return $changelog.Substring($bodyStart, $sectionEnd - $bodyStart).Trim()
+          }
+          $chinese = Get-ReleaseSection 'CHANGELOG.md'
+          $english = Get-ReleaseSection 'CHANGELOG_EN.md'
+          $notes = "## 更新内容`n`n$chinese`n`n## What's new`n`n$english"
+          $notes += "`n`nExtract the entire ZIP into a fresh folder and run 文件整理-v$($package.releaseVersion).exe. Keep all files and subfolders together."
           $notes += "`n`n请将 ZIP 完整解压到新文件夹，再运行 文件整理-v$($package.releaseVersion).exe，并保留所有文件和子文件夹。"
           $notesPath = Join-Path $env:RUNNER_TEMP 'FileOrganizer-release-notes.md'
           $notes.Trim() | Set-Content -LiteralPath $notesPath -Encoding utf8
